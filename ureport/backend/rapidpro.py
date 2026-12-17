@@ -974,9 +974,11 @@ class RapidProBackend(BaseBackend):
                 poll_result_to_save = poll_results_to_save_map.get(contact_uuid, dict()).get(ruleset_uuid, None)
 
                 if existing_poll_result is not None:
-                    # exiting obj in the DB, check whether that need to be updated when the non response happened after 5 seconds
-                    # sometimes the path is the same or close time as the value(result) time
-                    if existing_poll_result.date is None or value_date > (
+                    # A later visit without an answer must not clear a category already given.
+                    # The 5 second window only applies while the contact is still waiting for a response.
+                    if existing_poll_result.category:
+                        stats_dict["num_path_ignored"] += 1
+                    elif existing_poll_result.date is None or value_date > (
                         existing_poll_result.date + timedelta(seconds=5)
                     ):
                         # update the db object
@@ -1012,9 +1014,11 @@ class RapidProBackend(BaseBackend):
                         stats_dict["num_path_ignored"] += 1
 
                 elif poll_result_to_save is not None:
-                    # Only replace existing results in maps when the non response happened after 5 seconds
-                    # sometimes the path is the same or close time as the value(result) time
-                    if value_date > (poll_result_to_save.date + timedelta(seconds=5)):
+                    # Keep a category already set in this batch. The 5 second window only
+                    # replaces a result while the contact is still waiting for a response.
+                    if not poll_result_to_save.category and value_date > (
+                        poll_result_to_save.date + timedelta(seconds=5)
+                    ):
                         result_obj = PollResult(
                             org=org,
                             flow=flow_uuid,

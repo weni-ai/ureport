@@ -1874,6 +1874,64 @@ class RapidProBackendTest(UreportTest):
         self.assertEqual(poll_result.text, "We'll win today")
 
     @patch("valkey.client.StrictValkey.lock")
+    @patch("dash.orgs.models.TembaClient.get_runs")
+    @patch("django.utils.timezone.now")
+    @patch("django.core.cache.cache.get")
+    def test_later_run_path_keeps_existing_category(
+        self, mock_cache_get, mock_timezone_now, mock_get_runs, mock_valkey_lock
+    ):
+        mock_cache_get.return_value = None
+
+        now_date = json_date_to_datetime("2015-04-08T12:48:44.320Z")
+        mock_timezone_now.return_value = now_date
+
+        PollResult.objects.all().delete()
+        Contact.objects.create(org=self.nigeria, uuid="C-001", gender="M", born=1990, state="R-LAGOS", district="R-OYO")
+        poll = self.create_poll(self.nigeria, "Flow 1", "flow-uuid", self.education_nigeria, self.admin)
+        self.create_poll_question(self.admin, poll, "question 1", "ruleset-uuid")
+
+        answered_on = timezone.now()
+        answered_run = TembaRun.create(
+            uuid=1234,
+            flow=ObjectRef.create(uuid="flow-uuid", name="Flow 1"),
+            contact=ObjectRef.create(uuid="C-001", name="Wiz Kid"),
+            responded=True,
+            values={
+                "win": TembaRun.Value.create(
+                    value="We'll win today", category="Win", node="ruleset-uuid", time=answered_on
+                )
+            },
+            path=[TembaRun.Step.create(node="ruleset-uuid", time=answered_on)],
+            created_on=answered_on,
+            modified_on=answered_on,
+            exited_on=answered_on,
+            exit_type="completed",
+        )
+        mock_get_runs.side_effect = [MockClientQuery([answered_run])]
+        self.backend.pull_results(poll, None, None)
+
+        revisited_on = answered_on + timedelta(days=4)
+        revisit_run = TembaRun.create(
+            uuid=5678,
+            flow=ObjectRef.create(uuid="flow-uuid", name="Flow 1"),
+            contact=ObjectRef.create(uuid="C-001", name="Wiz Kid"),
+            responded=False,
+            values={},
+            path=[TembaRun.Step.create(node="ruleset-uuid", time=revisited_on)],
+            created_on=revisited_on,
+            modified_on=revisited_on,
+            exited_on=None,
+            exit_type=None,
+        )
+        mock_get_runs.side_effect = [MockClientQuery([revisit_run])]
+        self.backend.pull_results(poll, None, None)
+
+        poll_result = PollResult.objects.get(flow="flow-uuid", ruleset="ruleset-uuid", contact="C-001")
+        self.assertEqual(poll_result.category, "Win")
+        self.assertEqual(poll_result.text, "We'll win today")
+        self.assertEqual(poll_result.date, answered_on)
+
+    @patch("valkey.client.StrictValkey.lock")
     @patch("ureport.polls.models.Poll.get_flow_date")
     @patch("dash.orgs.models.TembaClient.get_archives")
     @patch("django.utils.timezone.now")
